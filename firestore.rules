@@ -1,0 +1,85 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Users collection
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.uid is string && 
+               data.email is string &&
+               data.role in ['admin', 'user'];
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidUser(incoming()) && 
+                    incoming().role == existing().role;
+    }
+
+    // Posts collection
+    match /posts/{postId} {
+      function isValidPost(data) {
+        return data.authorId is string && 
+               data.content is string && 
+               data.content.size() <= 5000;
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && incoming().authorId == request.auth.uid && isValidPost(incoming());
+      allow update: if isSignedIn() && (
+        (existing().authorId == request.auth.uid && isValidPost(incoming())) ||
+        (incoming().diff(existing()).affectedKeys().hasOnly(['likes']))
+      );
+      allow delete: if isSignedIn() && existing().authorId == request.auth.uid;
+
+      // Nested comments
+      match /comments/{commentId} {
+        function isValidComment(data) {
+          return data.authorId is string && 
+                 data.content is string && 
+                 data.content.size() <= 1000;
+        }
+
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && incoming().authorId == request.auth.uid && isValidComment(incoming());
+        allow delete: if isSignedIn() && existing().authorId == request.auth.uid;
+      }
+    }
+
+    // Devices collection (SmartHome)
+    match /devices/{deviceId} {
+      function isValidDevice(data) {
+        return data.name is string && data.type is string && data.status is bool;
+      }
+
+      allow read: if isSignedIn();
+      allow write: if isSignedIn(); // Simplified for demo, in production should use roles
+    }
+  }
+}
